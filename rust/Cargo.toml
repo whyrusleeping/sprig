@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["sprig", "sprig-tools"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+# The test suite signs at the real parameter sets, which is slow without
+# optimization. Keep debug assertions and overflow checks on.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3

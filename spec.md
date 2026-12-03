@@ -6,7 +6,7 @@ Author: Jeromy. Converted from the PDF draft dated Dec 3, 2026 (`Sprig v0 signat
 
 Sprig is an experimental post-quantum signature scheme that no cryptographer has reviewed. It must not protect anything of value.
 
-This document is the build specification for a reference implementation. It is written so that a developer or coding agent can implement it without further design decisions, and so that two independent implementations produce byte-identical keys and signatures. Where a decision is still open, section 12 says so. The one value not yet fixed is the digest of the AES circuit file (section 6.2), which milestone 4 records.
+This document is the build specification for a reference implementation. It is written so that a developer or coding agent can implement it without further design decisions, and so that two independent implementations produce byte-identical keys and signatures. Where a decision is still open, section 12 says so. The digest of the AES circuit file was recorded at milestone 4 (section 6.2).
 
 "Sprig" is a working name. Version 0 formats will change without notice.
 
@@ -183,9 +183,9 @@ The circuit computes `AES256(k, P0) || AES256(k, P1)` with the key schedule comp
 | Item | Value |
 |---|---|
 | AND gates in the file | 16,000 |
-| SHA-256 of the file bytes | *pending milestone 4* |
+| SHA-256 of the file bytes | `0bff4c0cdd08b79a1bfaf7cd0ea1ab25bd62ac1071a583f88141f228e28f1d64` |
 
-GA-256 is not interoperable until the digest is recorded here. Implementations do not regenerate the file. Constructing the GA-256 parameter set succeeds only with a validated circuit, so `keygen`, `sign` and `verify` never run on an unchecked one. An implementation validates in one of two ways:
+For orientation only, the file has 78,742 lines: 16,000 `A`, 60,732 `X` and 2,007 `N` gate lines (four XNORs per S-box and one `INV` per set bit of the round constants), plus the `key`, `public` and `out` lines. Implementations do not regenerate the file. Constructing the GA-256 parameter set succeeds only with a validated circuit, so `keygen`, `sign` and `verify` never run on an unchecked one. An implementation validates in one of two ways:
 
 - It checks the raw file bytes' SHA-256 and the AND count each time it loads the file, and fails parameter construction on a mismatch.
 - It embeds the exact file bytes at build time, and a required test checks their SHA-256 and AND count.

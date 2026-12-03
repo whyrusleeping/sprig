@@ -1,0 +1,15 @@
+[package]
+name = "sprig-tools"
+description = "Reference generators for Sprig v0: the AES circuit file and the known-answer vectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sprig = { path = "../sprig" }
+sha2 = "0.10"
+sha3 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
