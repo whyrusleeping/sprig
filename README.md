@@ -12,8 +12,10 @@ Sprig v0 is an experimental post-quantum signature scheme: a ZKB++ proof of know
 | `circuits/aes256x2.txt` | The frozen AES-256 circuit file (spec section 6.2). Shared by all implementations. |
 | `kat/` | Known-answer vectors `toy.json`, `g256.json`, `ga256.json` (spec section 14). Shared by all implementations. |
 | `rust/` | The reference implementation (Cargo workspace). |
+| `python/` | The clean-room second implementation (spec milestone 5), written from `spec.md` alone. |
+| `analysis/` | `goldreich.py`, the graph analysis of spec section 14, whose results are in spec section 12.2. |
 
-Other implementations go in their own top-level directory named after the language (for example `python/` or `go/`). They read `circuits/` and `kat/` from the repository root and must reproduce every vector in `kat/`.
+Other implementations go in their own top-level directory named after the language (for example `go/`). They read `circuits/` and `kat/` from the repository root and must reproduce every vector in `kat/`.
 
 ## Rust reference implementation
 

@@ -1,2 +1,3 @@
 .ycc/
 rust/target/
+__pycache__/

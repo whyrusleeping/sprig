@@ -399,6 +399,22 @@ That extrapolation is ours and is not in the papers. Guess-and-decode beats the 
 
 `m = n` also keeps the graph dense enough that only a small fraction of equations can be peeled away through variables that appear once. The analysis script in section 14 measures this for real graphs.
 
+**Measurements (milestone 6).** `analysis/goldreich.py` samples four graphs per size, derived as in section 5.1 with `n = m`; it runs in about 15 seconds.
+
+- *Degrees.* At `n = 4096` the number of equations each variable occurs in has the Poisson(5) shape expected of random tuples. On average 25 variables occur in no equation, so each key's `G` ignores about 25 bits of `x`. 546 variables never occur in an AND term and 207 never occur linearly.
+- *Peeling.* Repeatedly removing an equation that holds the only remaining occurrence of some variable, in a linear position, removes 2.1% of the equations. Also peeling through AND positions, which works only when the partner bit is 1, removes 3.9%. The system stays dense, as intended.
+- *Greedy guess-and-linearize.* Guessing one input of an AND term makes that equation linear. The attack guesses variables in greedy order (the one in the most still-quadratic equations first), solves the linearized equations and enumerates their solution space, checking the rest. Its cost is `2^E`, where `E` is the number of guesses plus the dimension of that space, from exact GF(2) ranks:
+
+| `n = m` | guesses to linearize every equation | best number of guesses | best `E`, mean (min of 4) | `n/4` |
+|---|---|---|---|---|
+| 256 | 102 | 56 | 70 (65) | 64 |
+| 512 | 207 | 110 | 145 (141) | 128 |
+| 1024 | 418 | 210 | 288 (277) | 256 |
+| 2048 | 838 | 433 | 578 (566) | 512 |
+| 4096 | 1683 | 850 | 1157 (1139) | 1024 |
+
+`E` grows as about `0.28 n` at every size, close to the `n/4` extrapolation above. At `n = 4096` it is about 4.5 times 256 in the exponent. This is one simple attack, so it only fails to contradict the extrapolation. It ignores the information in the still-quadratic equations, and the guess-and-decode attacks of Yang et al. are stronger. Milestone 7 should attack these parameters directly.
+
 ### 12.3 Lessons taken from Picnic
 
 - Tapes and commitments include the salt, repetition index and party index. This follows the fix for the multi-target seed attack on early Picnic (Dinur and Nadler).
@@ -440,9 +456,9 @@ verify(params, pk, msg, ctx, sig) -> bool
 
 - The circuit is public, so evaluation has no secret-dependent branches or memory indexes. Keep it that way. Do not add shortcuts that depend on share or witness values.
 - Zeroize `sk_seed`, `x`, `k`, party seeds, tapes and unopened views after use.
-- `verify` never panics, reads out of bounds, or allocates more than a fixed bound derived from the parameter set, and it returns false on every malformed input.
+- `verify` never panics or reads out of bounds, and it returns false on every malformed input. Its memory use has a fixed bound derived from the parameter set; it does not grow with the signature's contents or with how far a hash stream is read. (The caller's `msg` is hashed in one pass and is not copied.)
 - Check lengths before parsing. Compute the expected signature length from the trits before reading any response (section 11).
-- Squeeze stream outputs incrementally. Do not guess an upper bound for the graph or challenge streams.
+- Squeeze the graph and challenge streams incrementally, for as long as needed. How many bytes they consume has no fixed bound, because rejected values are skipped (sections 5.1 and 7.6), so do not precompute a fixed-length prefix. Reading incrementally keeps memory within the bound above even though stream length is unbounded.
 - Signing with fresh `rnd` is the default. Deterministic signing is for tests only.
 
 **Performance.** No target. Besides one pass over `msg`, signing GA-256 evaluates about 26 million AND-gate shares and hashes under 10 MB. That should take well under a second in an optimized build of straightforward code.
@@ -532,7 +548,7 @@ A separate agent session, given only this document and `circuits/aes256x2.txt`, 
 
 **Analysis script**
 
-For sampled graphs at `n = m = 4096`, report the degree distribution, the fraction of equations removed by repeatedly peeling variables that appear in one equation, and the number of guesses a greedy guess-and-linearize attack needs. This gives a sanity check on section 12.2. It is not a security proof.
+For sampled graphs at `n = m = 4096`, report the degree distribution, the fraction of equations removed by repeatedly peeling variables that appear in one equation, and the number of guesses a greedy guess-and-linearize attack needs. This gives a sanity check on section 12.2. It is not a security proof. The script is `analysis/goldreich.py`, its definitions are in its header, and its results are in section 12.2.
 
 ## 15. Milestones
 
