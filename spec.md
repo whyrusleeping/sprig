@@ -413,7 +413,16 @@ That extrapolation is ours and is not in the papers. Guess-and-decode beats the 
 | 2048 | 838 | 433 | 578 (566) | 512 |
 | 4096 | 1683 | 850 | 1157 (1139) | 1024 |
 
-`E` grows as about `0.28 n` at every size, close to the `n/4` extrapolation above. At `n = 4096` it is about 4.5 times 256 in the exponent. This is one simple attack, so it only fails to contradict the extrapolation. It ignores the information in the still-quadratic equations, and the guess-and-decode attacks of Yang et al. are stronger. Milestone 7 should attack these parameters directly.
+`E` grows as about `0.28 n` at every size, close to the `n/4` extrapolation above. At `n = 4096` it is about 4.5 times 256 in the exponent. `E` is a dimension count on the planted secret's path, not a measured solving time, and it ignores the information in the still-quadratic equations.
+
+**Red team (milestone 7).** `analysis/redteam.md` records the attacks run against these parameters. The results that change the picture above:
+
+- *Guess-and-determine.* A variable that the linear equations already fix linearizes its AND terms for free. Counting this propagation, on the planted secret's path as above, lowers the count to `E ≈ 0.196 n` (803 at `n = 4096`). A heuristic for pruning inconsistent branches lowers it to about `0.18 n` (746), and a lookahead among 32 candidates lowers that to about `0.16`–`0.18 n` at sizes up to 2048. These are planted-path counts, not measured search costs or bounds. Decoding the quadratic equations as noisy linear ones, in the style of Yang et al., gains only 1–3 bits, because `m = n` leaves no redundancy.
+- *SAT solvers.* CryptoMiniSat, with the XORs as native clauses, finds a preimage of planted instances with median single-thread times of 12 s at `n = 128`, 90 s at 160 and 25 minutes at 176. At 192, 13 of 20 instances finish within 2 hours. Over `n = 64 .. 192` the log of the median time grows by about 0.124 per input bit. CaDiCaL, which sees the XORs only as CNF clauses, does about as well (0.144 per bit). This is the best attack found. As a rule of thumb, `256 / 4096 = 0.0625` per bit is the growth of an attack that reaches `2^256` at `n = 4096`, ignoring the intercept and the conversion from seconds to operations. That is half the measured rate. If the measured rate continued to `n = 4096`, this attack would stay far above `2^256`, but nothing guarantees that it continues.
+- *Extrapolation.* A linear fit, which fits best, gives about `2^497` seconds at `n = 4096`. A fit in `n / log2 n` gives `2^354` seconds. A fit in `sqrt(n)`, which fits worst, gives `2^146` seconds, which would be a break. That fit puts the median at `n = 224` at about 3.5 hours. In a held-out run, none of 16 instances at `n = 224`, and none of 16 at 256, finished within 4 hours, which rejects that fitted curve. The data reach only `n = 256`, so they cannot rule out every slower-than-linear growth.
+- *Weak graphs.* None found, in sampling that assumes the GRAPH stream is a random oracle. Between graphs, the modeled attack cost has a standard deviation of 3 bits at `n = 256` and 5 bits at 1024. The cheapest of 256 graphs at `n = 256` was 3.6 standard deviations below the mean. An AND-graph vertex cover of 256 or fewer variables, which would make inversion cheap, occurs with probability below `2^-11098`.
+
+The 256-bit target for `G` is therefore neither shown nor refuted. It rests on extrapolating solver behavior from the sizes measured here (`n <= 256`) to `n = 4096`.
 
 ### 12.3 Lessons taken from Picnic
 
@@ -424,8 +433,8 @@ That extrapolation is ours and is not in the papers. Guess-and-decode beats the 
 ### 12.4 Open questions for expert review
 
 1. **Novelty.** A short literature search found no signature built on Goldreich's function. That is weak evidence. Check before claiming it.
-2. **Attack cost at `m = n`.** Nobody has published concrete attack costs for this predicate in the one-way-function setting. The margin in 12.2 rests on an extrapolation.
-3. **Graph quality.** Each key uses a fresh random graph with no expansion check. Whether weak graphs occur with meaningful probability at this size is untested.
+2. **Attack cost at `m = n`.** Nobody has published concrete attack costs for this predicate in the one-way-function setting. The red team (section 12.2) timed SAT solvers up to `n = 192`; none of 32 instances at `n = 224` and 256 finished within 4 hours. Up to 192 it found that the log of the median time grows by about 0.124 per input bit, about twice the rule-of-thumb rate `256 / 4096` of an attack that reaches `2^256` at `n = 4096`. Whether that rate holds up to `n = 4096` is the main open question. Gröbner-basis and XL attacks were not run.
+3. **Graph quality.** Each key uses a fresh random graph with no expansion check. The red team found no weak graphs: in samples of up to 256 graphs, the modeled attack cost had a standard deviation of a few bits and no sampled graph was far below the mean, and small vertex covers of the AND graph are vanishingly rare (section 12.2). Sampling cannot rule out a rare weak class.
 4. **Quantum attacks on `G`.** Only a generic square-root speedup of guessing attacks has been considered.
 5. **Predicate choice.** The 2021 paper also studies XOR-MAJ and larger XOR-AND predicates. One of them may be a better choice.
 6. **Tightness.** The Fiat-Shamir reduction in the quantum random-oracle model is not tight. `T` may need to grow for a conservative quantum claim.
@@ -493,7 +502,7 @@ Every item below is a required test. The toy parameter set exists so that these 
 - Verification fails for truncated, extended and empty signatures and for a trit of value 3.
 - Verification fails for a nonzero padding bit in `chal` (bits 4–7 of its last byte) on G-256 and GA-256. Toy has no padding in `chal`, and no current set has padding in `t` or `w2`, so those cases are covered by the bit-packing tests.
 - `sign` returns an error, and `verify` returns false, for a 256-byte context.
-- A signer whose witness `w'` satisfies `C(w') != Y` cannot produce a verifying signature. The test drives the repetition and response code directly, because `sign` refuses at step 5.
+- A signer that runs the honest procedure on a witness `w'` with `C(w') != Y` produces a signature that fails verification. The test drives the repetition and response code directly, because `sign` refuses at step 5. This is a fixed regression test, not a soundness check: a malicious prover with a wrong witness passes each repetition with probability 2/3 (`analysis/forge_toy.py` forges toy signatures this way in about 657 attempts).
 - Fuzz `verify` with arbitrary `pk`, `ctx` and `sig` bytes. It must never panic. It must return false on every malformed input.
 
 **Known-answer tests**
@@ -544,7 +553,7 @@ Implementations agree when the parsed JSON values are equal: the same keys with 
 
 **Second implementation**
 
-A separate agent session, given only this document and `circuits/aes256x2.txt`, writes an independent implementation in another language. It must reproduce every known-answer vector. Each disagreement is a bug in this document until shown otherwise.
+A separate agent session, given only this document and `circuits/aes256x2.txt`, writes an independent implementation in another language. It must reproduce every known-answer vector and accept and reject the same inputs as section 10 requires. Each disagreement is a bug in this document until shown otherwise. Section 13's rules on zeroization, secret-independent evaluation and bounded memory bind the reference implementation. A second implementation that cannot meet them, for example because its hash library cannot squeeze a stream incrementally, must say so in its documentation.
 
 **Analysis script**
 

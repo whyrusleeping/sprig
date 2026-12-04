@@ -20,7 +20,10 @@ pub(crate) struct Derived {
 impl Derived {
     /// `w = x || k` as bits.
     pub fn witness(&self) -> Zeroizing<Vec<u8>> {
-        let mut w = Zeroizing::new(self.x.to_vec());
+        // Allocate the full length first: growing the vector would free a
+        // buffer holding `x` without wiping it.
+        let mut w = Zeroizing::new(Vec::with_capacity(self.x.len() + 8 * self.k.len()));
+        w.extend_from_slice(&self.x);
         w.extend((0..8 * self.k.len()).map(|i| bit(&self.k, i)));
         w
     }
@@ -66,4 +69,19 @@ pub fn generate_keypair(params: &Params) -> Result<(Vec<u8>, Zeroizing<[u8; SEED
     let mut sk_seed = Zeroizing::new([0u8; SEED_BYTES]);
     getrandom::getrandom(&mut *sk_seed).map_err(|_| Error::Randomness)?;
     Ok(keygen(params, &sk_seed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression test (red team, analysis/redteam.md): building `w` must
+    /// not reallocate, or an unwiped copy of `x` is freed.
+    #[test]
+    fn witness_does_not_reallocate() {
+        let params = Params::ga256().unwrap();
+        let w = derive(&params, &[3u8; SEED_BYTES]).witness();
+        assert_eq!(w.len(), params.witness_bits());
+        assert_eq!(w.capacity(), params.witness_bits());
+    }
 }

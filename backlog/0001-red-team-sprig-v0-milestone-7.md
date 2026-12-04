@@ -1,10 +1,10 @@
 ---
 id: "0001"
 title: Red-team Sprig v0 (milestone 7)
-status: todo
+status: done
 priority: 2
 created: "2026-12-03"
-updated: "2026-12-03"
+updated: "2026-12-04"
 depends_on: []
 spec_refs:
     - spec.md#15. Milestones
@@ -13,6 +13,7 @@ spec_refs:
 ---
 
 ## Description
+
 Spec §15 item 7: give a separate model `spec.md` (and the implementations as targets) and ask it to break the scheme. Record everything it tried, including failed attempts.
 
 Scope (from §15, §12.4 and the §12.2 measurements):
@@ -27,6 +28,8 @@ Acceptance criteria:
 - Any break or bug found is fixed in the spec first, then in both implementations, with a regression test (§15: "fix the document first").
 - §12.2 or §12.4 is updated if the results change the security picture.
 
-## Acceptance criteria
+## Outcome
 
-## Work log
+Red team done; analysis/redteam.md records every attack. No break of G-256/GA-256: the best attack (SAT) grows ~0.124 log2 s per input bit up to n=192, and 0/32 instances at n=224/256 finished in 4 h, rejecting the fitted sqrt-growth break scenario. Guess-and-determine models give ~0.18–0.196n. No weak graphs found. Toy forged via cheating prover (~657 tries) and by inversion. Fuzzing (73,934 malformed inputs) found no verify bugs. Fixed a Rust zeroization gap (with regression test), enabled sha3 zeroize, and added the missing Python §14 tests. Spec §12.2/§12.4/§14 updated.
+
+Commit: Red-team Sprig v0 (milestone 7): attack scripts, results and analysis/redteam.md

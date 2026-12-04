@@ -21,4 +21,11 @@ Pass fresh 32-byte randomness to `sign`; the tests use zeroes for KATs only.
 
 This is an interoperability implementation, not production cryptography:
 there is no secret zeroization and there are no constant-time guarantees in
-Python. Sprig itself is experimental and should not protect anything of value.
+Python. It also does not meet spec section 13's fixed memory bound for hash
+streams, which section 14 allows a second implementation to state instead:
+`hashlib` cannot squeeze incrementally, so `ShakeStream` re-digests a
+growing prefix, and its memory grows with how far a stream is read. At
+G-256 the graph stream reads about 41 KB (a little more for each rejected
+duplicate index) and holds at most twice what it has read; the challenge
+stream reads a few hundred bytes.
+Sprig itself is experimental and should not protect anything of value.

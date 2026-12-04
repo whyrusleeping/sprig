@@ -5,10 +5,10 @@ import unittest
 from unittest.mock import patch
 
 from sprig import Params, keygen, sign, verify
-from sprig.bits import nbytes, pack, unpack, zero_padding
-from sprig.encoding import Response
-from sprig.mpc import sign_views, verify_round_data
-from sprig.scheme import _derive
+from sprig.bits import nbytes, pack, pack_rows, unpack, zero_padding
+from sprig.encoding import Response, encode_signature
+from sprig.mpc import _commit, _evaluate, _tapes, challenge, sign_views, verify_round_data
+from sprig.scheme import _derive, message_digest
 from sprig.xof import GRAPH, H
 
 
@@ -84,6 +84,40 @@ class Signatures(unittest.TestCase):
         with patch("sprig.scheme._derive", return_value=(witness, circuit, _flip(pk, len(pk)-1, 0))):
             with self.assertRaisesRegex(RuntimeError, "public target"):
                 sign(p, sk, msg, ctx, rnd)
+
+    def test_every_single_bit_flip_on_toy(self):
+        p, pk, _, msg, ctx, _, sig = self.fixtures[0]
+        for i in range(8 * len(sig)):
+            if verify(p, pk, msg, ctx, _flip(sig, i // 8, i % 8)):
+                self.fail(f"flipping bit {i} kept the signature valid")
+
+    def test_honest_procedure_on_a_wrong_witness_fails(self):
+        # §14: run the repetitions and responses directly, without step 5's
+        # self-check, on a witness whose image is not the public key's.
+        p, pk, sk, msg, ctx, _, _ = self.fixtures[0]
+        witness, circuit, _ = _derive(p, sk)
+        wrong = _flip(witness, 0, 0)
+        self.assertNotEqual(circuit.evaluate(wrong), pk[32:])
+        rng = random.Random(4242)
+        salt = rng.randbytes(32)
+        seeds = [tuple(rng.randbytes(32) for _ in range(3)) for _ in range(p.T)]
+        parties = [(0, 1, 2)] * p.T
+        shares, random_bits = _tapes(p, salt, parties, seeds)
+        shares[:, 2] = unpack(wrong, p.W) ^ shares[:, 0] ^ shares[:, 1]
+        w2 = pack_rows(shares[:, 2])
+        transcripts, outputs = _evaluate(p, circuit, parties, shares, random_bits)
+        mu = message_digest(p, pk, msg, ctx)
+        rounds = []
+        for j in range(p.T):
+            t = tuple(row.tobytes() for row in transcripts[j])
+            out = tuple(row.tobytes() for row in outputs[j])
+            com = tuple(_commit(p, salt, j, i, seeds[j][i], t[i], w2[j].tobytes()) for i in range(3))
+            rounds.append((t, out, com))
+        trits = challenge(p, salt, mu, (b"".join(out + com) for _, out, com in rounds))
+        responses = [Response(com[(e + 2) % 3], seeds[j][e], seeds[j][(e + 1) % 3], t[(e + 1) % 3],
+                              w2[j].tobytes() if e else b"")
+                     for j, (e, (t, _, com)) in enumerate(zip(trits, rounds))]
+        self.assertIs(verify(p, pk, msg, ctx, encode_signature(salt, trits, responses)), False)
 
 
 class PrimitivesAndViews(unittest.TestCase):
