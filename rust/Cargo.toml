@@ -7,6 +7,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.75"
 publish = false
+license = "MIT OR Apache-2.0"
 
 # The test suite signs at the real parameter sets, which is slow without
 # optimization. Keep debug assertions and overflow checks on.

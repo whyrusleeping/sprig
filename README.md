@@ -64,3 +64,7 @@ cd python
 python3 -m pip install -e .
 python3 -m unittest
 ```
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
