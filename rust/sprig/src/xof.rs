@@ -47,23 +47,55 @@ impl H {
     pub fn stream(self) -> Stream {
         Stream {
             reader: self.inner.finalize_xof(),
+            buf: [0; RATE],
+            pos: RATE,
         }
     }
 }
 
+/// SHAKE256's rate in bytes: one permutation's worth of output.
+const RATE: usize = 136;
+
+/// An output stream, squeezed one rate-sized block at a time as it is
+/// read (so still incrementally), which makes short reads cheap.
 pub(crate) struct Stream {
     reader: Shake256Reader,
+    buf: [u8; RATE],
+    /// Bytes of `buf` already read.
+    pos: usize,
 }
 
 impl Stream {
-    pub fn read(&mut self, buf: &mut [u8]) {
-        self.reader.read(buf);
+    pub fn read(&mut self, out: &mut [u8]) {
+        let mut out = out;
+        while !out.is_empty() {
+            if self.pos == RATE {
+                self.reader.read(&mut self.buf);
+                self.pos = 0;
+            }
+            let n = out.len().min(RATE - self.pos);
+            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            out = &mut out[n..];
+        }
+    }
+
+    /// The next `N` bytes, with a fast path when they are buffered.
+    #[inline]
+    pub fn next_array<const N: usize>(&mut self) -> [u8; N] {
+        let mut out = [0u8; N];
+        match self.buf.get(self.pos..self.pos + N) {
+            Some(b) => {
+                out.copy_from_slice(b);
+                self.pos += N;
+            }
+            None => self.read(&mut out),
+        }
+        out
     }
 
     pub fn next_byte(&mut self) -> u8 {
-        let mut b = [0u8; 1];
-        self.reader.read(&mut b);
-        b[0]
+        self.next_array::<1>()[0]
     }
 }
 

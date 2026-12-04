@@ -4,7 +4,7 @@ use zeroize::Zeroizing;
 
 use crate::aes_circuit;
 use crate::bits::{bit, pack, unpack};
-use crate::graph;
+use crate::graph::{self, Hyperedge};
 use crate::params::{Params, SEED_BYTES};
 use crate::xof::{h, Tag};
 use crate::Error;
@@ -15,6 +15,9 @@ pub(crate) struct Derived {
     /// The AES key as bytes; empty without the AES leg.
     pub k: Zeroizing<Vec<u8>>,
     pub pk: Vec<u8>,
+    /// The hypergraph `E` derived from `gseed`, kept so that signing need
+    /// not derive it again.
+    pub graph: Vec<Hyperedge>,
 }
 
 impl Derived {
@@ -51,7 +54,7 @@ pub(crate) fn derive(params: &Params, sk_seed: &[u8; SEED_BYTES]) -> Derived {
         key.copy_from_slice(&k);
         pk.extend(aes.eval(&key, &aes_circuit::plaintexts(params, gseed)));
     }
-    Derived { x, k, pk }
+    Derived { x, k, pk, graph }
 }
 
 /// Derives the key pair for `sk_seed`. Returns `(pk, sk)` with

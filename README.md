@@ -43,17 +43,30 @@ Other implementations go in their own top-level directory named after the langua
 
 ## Rust reference implementation
 
-- `rust/sprig`: the library. It exposes `keygen`, `sign`, `verify` and `Params::{toy, g256, ga256}`. It embeds the AES circuit file and checks its SHA-256 and AND count when GA-256 parameters are constructed.
-- `rust/sprig-tools`: the reference generators. `gen-aes-circuit` reproduces the frozen circuit file, and `gen-kat <dir>` writes the known-answer files.
+- `rust/sprig`: the library. It exposes `keygen`, `sign`, `verify` and `Params::{toy, g256, ga256}`. It embeds the AES circuit file and checks its SHA-256 and AND count when GA-256 parameters are constructed. The default `parallel` feature spreads signing and verification over up to 16 threads (standard library only); build with `default-features = false` to keep them on the calling thread. Signatures are identical either way.
+- `rust/sprig-tools`: the reference generators. `gen-aes-circuit` reproduces the frozen circuit file, and `gen-kat <dir>` writes the known-answer files. `bench` times `keygen`, `sign` and `verify`.
 
 ```sh
 cd rust
 cargo test --workspace                                  # every test of spec section 14
 cargo run -p sprig-tools --bin gen-kat -- ../kat        # regenerate the vectors
 cargo run -p sprig-tools --bin gen-aes-circuit > ../circuits/aes256x2.txt
+cargo run --release -p sprig-tools --bin bench          # timings; add `-- ga256 --iters 50` etc.
+cargo run --release -p sprig-tools --bin bench --no-default-features   # the same on one thread
 ```
 
 The tests check that the generators reproduce the committed `circuits/` and `kat/` files byte for byte and value for value.
+
+Median times on a shared AMD EPYC 9684X (December 2026, default target, Rust 1.96):
+
+| | keygen | sign, 1 thread | verify, 1 thread | sign, parallel | verify, parallel |
+|---|---|---|---|---|---|
+| G-256 | 0.17 ms | 12 ms | 8.6 ms | 5.3 ms | 3.8 ms |
+| GA-256 | 0.27 ms | 30 ms | 20 ms | 8.4 ms | 5.5 ms |
+
+Before the MPC evaluation was bit-sliced, GA-256 took 336 ms to sign and 175 ms to verify.
+
+Single-threaded, about three quarters of the time is SHAKE256 on tapes, commitments and the challenge hash, all fixed by the specification. In parallel, the floor is the challenge hash, which absorbs every repetition in order on one thread (about 2 ms for GA-256). On that machine, confining the process to one 8-core chiplet (`taskset -c 0-7`) is faster still (GA-256: sign 6 ms, verify 4 ms), because the chiplets do not share a cache. Building with `-C target-cpu=native` there makes the SHAKE256 code about 50% slower.
 
 ## Python implementation
 

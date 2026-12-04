@@ -7,6 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+default = ["parallel"]
+# Spread signing and verification over threads (std only, no extra
+# dependencies). Without it, both run on the calling thread.
+parallel = []
+
 [dependencies]
 getrandom = "0.2"
 sha2 = "0.10"

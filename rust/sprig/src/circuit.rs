@@ -1,6 +1,6 @@
 //! The Boolean circuit `C` mapping the witness to `Y` (spec section 6).
 
-use crate::aes_circuit;
+use crate::aes_circuit::{self, AesCircuit};
 use crate::bits::unpack;
 use crate::graph::{self, Hyperedge};
 use crate::params::{Params, AES_BITS, SEED_BYTES};
@@ -24,6 +24,43 @@ impl Gate {
     }
 }
 
+/// The AES sub-circuit in global wire numbering (section 6.2). It
+/// depends only on the parameter set, so `Params` maps it once.
+#[derive(Debug)]
+pub(crate) struct AesPart {
+    pub gates: Vec<Gate>,
+    pub outputs: Vec<u32>,
+}
+
+impl AesPart {
+    /// Maps the AES circuit's local wires for a set with `n` input bits
+    /// and `m` output bits of `G`: key wires to `x`'s successors in the
+    /// witness, public inputs after the witness, and gates after the
+    /// Goldreich sub-circuit's `4m`.
+    pub fn new(aes: &AesCircuit, n: usize, m: usize) -> Self {
+        let n = n as u32;
+        let w = n + AES_BITS as u32;
+        let aes_first_gate = w + AES_BITS as u32 + 4 * m as u32;
+        let map = |l: u32| match l {
+            0..=255 => n + l,
+            256..=511 => w + (l - 256),
+            _ => aes_first_gate + (l - 512),
+        };
+        AesPart {
+            gates: aes
+                .gates()
+                .iter()
+                .map(|g| match *g {
+                    Gate::Xor(a, b) => Gate::Xor(map(a), map(b)),
+                    Gate::And(a, b) => Gate::And(map(a), map(b)),
+                    Gate::Inv(a) => Gate::Inv(map(a)),
+                })
+                .collect(),
+            outputs: aes.outputs().iter().map(|&l| map(l)).collect(),
+        }
+    }
+}
+
 /// The circuit for one public key, in global wire numbering: wires
 /// `0 .. W` are the witness, then `P` public inputs, then one wire per gate.
 #[derive(Debug)]
@@ -39,19 +76,22 @@ pub(crate) struct Circuit {
 impl Circuit {
     /// Builds `C` for the key with graph seed `gseed`.
     pub fn build(params: &Params, gseed: &[u8]) -> Self {
-        let graph = graph::derive(params, gseed);
+        Self::from_graph(params, gseed, &graph::derive(params, gseed))
+    }
+
+    /// Builds `C` for graph seed `gseed`, given the graph it derives.
+    pub fn from_graph(params: &Params, gseed: &[u8], graph: &[Hyperedge]) -> Self {
         let public_inputs = match params.aes_circuit() {
             Some(_) => unpack(&aes_circuit::plaintexts(params, gseed), AES_BITS),
             None => Vec::new(),
         };
-        Self::from_parts(params, &graph, public_inputs)
+        Self::from_parts(params, graph, public_inputs)
     }
 
     fn from_parts(params: &Params, graph: &[Hyperedge], public_inputs: Vec<u8>) -> Self {
-        let n = params.n() as u32;
-        let w = params.witness_bits() as u32;
-        let first_gate = w + public_inputs.len() as u32;
-        let mut gates = Vec::new();
+        let first_gate = (params.witness_bits() + public_inputs.len()) as u32;
+        let aes_gates = params.aes_part().map_or(0, |a| a.gates.len());
+        let mut gates = Vec::with_capacity(4 * params.m() + aes_gates);
         let mut outputs = Vec::with_capacity(params.output_bits());
 
         // Goldreich sub-circuit (section 6.1): four gates per output bit.
@@ -64,20 +104,11 @@ impl Circuit {
             outputs.push(base + 3);
         }
 
-        // AES sub-circuit (section 6.2), mapped from local wire numbers.
-        if let Some(aes) = params.aes_circuit() {
-            let aes_first_gate = first_gate + 4 * params.m() as u32;
-            let map = |l: u32| match l {
-                0..=255 => n + l,
-                256..=511 => w + (l - 256),
-                _ => aes_first_gate + (l - 512),
-            };
-            gates.extend(aes.gates().iter().map(|g| match *g {
-                Gate::Xor(a, b) => Gate::Xor(map(a), map(b)),
-                Gate::And(a, b) => Gate::And(map(a), map(b)),
-                Gate::Inv(a) => Gate::Inv(map(a)),
-            }));
-            outputs.extend(aes.outputs().iter().map(|&l| map(l)));
+        // AES sub-circuit (section 6.2), mapped to global wire numbers
+        // once per parameter set.
+        if let Some(aes) = params.aes_part() {
+            gates.extend_from_slice(&aes.gates);
+            outputs.extend_from_slice(&aes.outputs);
         }
 
         Circuit {

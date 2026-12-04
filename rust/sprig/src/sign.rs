@@ -2,12 +2,13 @@
 
 use zeroize::Zeroizing;
 
-use crate::bits::pack;
+use crate::bits::{pack, unpack};
 use crate::circuit::Circuit;
 use crate::encoding::pack_trits;
 use crate::keygen::derive;
-use crate::mpc::{absorb_d, challenge, sign_repetition, Seed};
+use crate::mpc::{absorb_d, challenge, signer_commit, signer_eval, signer_tapes, Seed};
 use crate::params::{Params, DIGEST_BYTES, SEED_BYTES};
+use crate::pipeline;
 use crate::xof::{h, Tag, H};
 use crate::Error;
 
@@ -59,7 +60,8 @@ pub fn sign(
     }
     let derived = derive(params, &sk_seed);
     let w = derived.witness();
-    let (circuit, y) = Circuit::for_public_key(params, &derived.pk);
+    let circuit = Circuit::from_graph(params, &derived.pk[..SEED_BYTES], &derived.graph);
+    let y = unpack(&derived.pk[SEED_BYTES..], params.output_bits());
     let mu = mu(params, &derived.pk, msg, ctx);
     prove(params, &sk_seed, &circuit, &y, &w, &mu, rnd, true)
 }
@@ -104,30 +106,42 @@ pub(crate) fn prove(
     let salt = &buf[..SEED_BYTES];
 
     let y_packed = pack(y);
-    let mut ch = H::new(params.param_id(), Tag::Challenge);
-    ch.update(salt);
-    ch.update(mu);
-    let mut reps = Vec::with_capacity(t);
-    for j in 0..t {
-        let seeds: [Zeroizing<Seed>; 3] = std::array::from_fn(|i| {
+    let w_packed = Zeroizing::new(pack(w));
+    let seeds = |j: usize| -> [Zeroizing<Seed>; 3] {
+        std::array::from_fn(|i| {
             let offset = SEED_BYTES + 96 * j + SEED_BYTES * i;
             let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
             seed.copy_from_slice(&buf[offset..offset + SEED_BYTES]);
             seed
-        });
-        let rep = sign_repetition(params, circuit, salt, j, seeds, w);
-        if self_check && rep.output() != y_packed {
-            return Err(Error::SelfCheckFailed);
-        }
-        absorb_d(&mut ch, &rep.out, &rep.com);
-        reps.push(rep);
-    }
+        })
+    };
+    let mut ch = H::new(params.param_id(), Tag::Challenge);
+    ch.update(salt);
+    ch.update(mu);
+    let mut reps = Vec::with_capacity(t);
+    pipeline::run(
+        t,
+        |j| signer_tapes(params, salt, j, &seeds(j)),
+        |_, tapes| signer_eval(params, circuit, &w_packed, &tapes),
+        |j, views| signer_commit(params, salt, j, seeds(j), views),
+        |rep| {
+            if self_check && rep.output() != y_packed {
+                return Err(Error::SelfCheckFailed);
+            }
+            absorb_d(&mut ch, &rep.out, &rep.com);
+            reps.push(rep);
+            Ok(())
+        },
+    )?;
     let trits = challenge(ch, t);
 
-    let mut sig = salt.to_vec();
+    let len: usize = trits.iter().map(|&e| params.response_len(e)).sum();
+    let mut sig = Vec::with_capacity(SEED_BYTES + params.chal_len() + len);
+    sig.extend_from_slice(salt);
     sig.extend(pack_trits(&trits));
-    for (rep, &e) in reps.iter().zip(&trits) {
-        sig.extend(rep.response(usize::from(e)));
+    for (rep, &e) in reps.iter_mut().zip(&trits) {
+        rep.write_response(usize::from(e), &mut sig);
+        rep.release_opened(usize::from(e));
     }
     Ok(sig)
 }

@@ -3,8 +3,11 @@
 //! **Nobody has reviewed this scheme. Do not use it to protect anything.**
 //!
 //! This is the reference implementation of `spec.md` at the repository
-//! root. It favours being readable and checkable over being fast. The
-//! public API is spec section 13:
+//! root. It favours being readable and checkable, and is fast where that
+//! costs little clarity: the MPC evaluation is bit-sliced across 64
+//! repetitions at a time (`mpc`), and with the default `parallel` feature
+//! signing and verification spread over threads (`pipeline`). The public
+//! API is spec section 13:
 //!
 //! ```
 //! let params = sprig::Params::toy();
@@ -23,6 +26,7 @@ mod graph;
 mod keygen;
 mod mpc;
 mod params;
+mod pipeline;
 mod sign;
 mod verify;
 mod xof;

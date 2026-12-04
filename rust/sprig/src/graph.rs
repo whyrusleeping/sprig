@@ -18,9 +18,7 @@ pub(crate) fn derive(params: &Params, gseed: &[u8]) -> Vec<Hyperedge> {
             let mut edge = [0u32; 5];
             let mut len = 0;
             while len < 5 {
-                let mut two = [0u8; 2];
-                stream.read(&mut two);
-                let r = (usize::from(u16::from_le_bytes(two)) & mask) as u32;
+                let r = (usize::from(u16::from_le_bytes(stream.next_array())) & mask) as u32;
                 if !edge[..len].contains(&r) {
                     edge[len] = r;
                     len += 1;

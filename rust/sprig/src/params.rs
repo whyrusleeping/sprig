@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::aes_circuit::{AesCircuit, AES_CIRCUIT_FILE};
 use crate::bits::byte_len;
+use crate::circuit::AesPart;
 use crate::Error;
 
 /// Length of seeds, salts and `sk` in bytes.
@@ -22,6 +23,8 @@ pub struct Params {
     m: usize,
     t: usize,
     aes: Option<Arc<AesCircuit>>,
+    /// `aes` in this set's global wire numbering.
+    aes_part: Option<Arc<AesPart>>,
 }
 
 impl std::fmt::Debug for Params {
@@ -80,6 +83,7 @@ impl Params {
         assert!(n.is_power_of_two() && (8..=65_536).contains(&n));
         assert!(m > 0 && m % 8 == 0);
         assert!((1..=65_535).contains(&t));
+        let aes_part = aes.as_ref().map(|c| Arc::new(AesPart::new(c, n, m)));
         Params {
             name,
             param_id,
@@ -87,6 +91,7 @@ impl Params {
             m,
             t,
             aes,
+            aes_part,
         }
     }
 
@@ -120,6 +125,10 @@ impl Params {
 
     pub(crate) fn aes_circuit(&self) -> Option<&AesCircuit> {
         self.aes.as_deref()
+    }
+
+    pub(crate) fn aes_part(&self) -> Option<&AesPart> {
+        self.aes_part.as_deref()
     }
 
     fn aes_bits(&self) -> usize {
