@@ -14,6 +14,7 @@ Sprig v0 is an experimental post-quantum signature scheme: a ZKB++ proof of know
 | `rust/` | The reference implementation (Cargo workspace). |
 | `python/` | The clean-room second implementation (spec milestone 5), written from `spec.md` alone. |
 | `analysis/` | `goldreich.py`, the graph analysis of spec section 14, whose results are in spec section 12.2. |
+| `paper/` | `sprig-v0.md`, the write-up (spec milestone 8), including "Why you should not use this". |
 
 Other implementations go in their own top-level directory named after the language (for example `go/`). They read `circuits/` and `kat/` from the repository root and must reproduce every vector in `kat/`.
 

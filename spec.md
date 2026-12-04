@@ -433,7 +433,7 @@ The 256-bit target for `G` is therefore neither shown nor refuted. It rests on e
 ### 12.4 Open questions for expert review
 
 1. **Novelty.** A short literature search found no signature built on Goldreich's function. That is weak evidence. Check before claiming it.
-2. **Attack cost at `m = n`.** Nobody has published concrete attack costs for this predicate in the one-way-function setting. The red team (section 12.2) timed SAT solvers up to `n = 192`; none of 32 instances at `n = 224` and 256 finished within 4 hours. Up to 192 it found that the log of the median time grows by about 0.124 per input bit, about twice the rule-of-thumb rate `256 / 4096` of an attack that reaches `2^256` at `n = 4096`. Whether that rate holds up to `n = 4096` is the main open question. Gröbner-basis and XL attacks were not run.
+2. **Attack cost at `m = n`.** Cook, Etesami, Miller and Trevisan (2009) timed MiniSat inverting this predicate at `m = n` for `n` up to about 180 and saw exponential growth, but nobody has published attack costs extrapolated to cryptographic sizes. The red team (section 12.2) timed SAT solvers up to `n = 192`; none of 32 instances at `n = 224` and 256 finished within 4 hours. Up to 192 it found that the log of the median time grows by about 0.124 per input bit, about twice the rule-of-thumb rate `256 / 4096` of an attack that reaches `2^256` at `n = 4096`. Whether that rate holds up to `n = 4096` is the main open question. Gröbner-basis and XL attacks were not run.
 3. **Graph quality.** Each key uses a fresh random graph with no expansion check. The red team found no weak graphs: in samples of up to 256 graphs, the modeled attack cost had a standard deviation of a few bits and no sampled graph was far below the mean, and small vertex covers of the AND graph are vanishingly rare (section 12.2). Sampling cannot rule out a rare weak class.
 4. **Quantum attacks on `G`.** Only a generic square-root speedup of guessing attacks has been considered.
 5. **Predicate choice.** The 2021 paper also studies XOR-MAJ and larger XOR-AND predicates. One of them may be a better choice.
@@ -576,17 +576,20 @@ If the document and the code disagree at any point, stop and fix the document fi
 
 ## 16. References
 
-Only the two Goldreich PRG papers were opened while writing the PDF draft; the Yang et al. figures quoted in 12.2 were rechecked against arXiv 2103.02668 during conversion. The rest are cited from memory, so confirm titles and details before relying on them.
+The PDF draft cited most of these from memory. During the write-up (milestone 8, December 2026) every entry except the two FIPS standards was checked against the publisher's or an archive's record, and the specific facts this document takes from it were checked against the text where noted. `paper/sprig-v0.md` records how each was checked.
 
-- Yang, Guo, Johansson, Lentmaier. Revisiting the Concrete Security of Goldreich's Pseudorandom Generator. IEEE Transactions on Information Theory, 2021. arXiv 2103.02668.
-- Couteau, Dupin, Méaux, Rossi, Rotella. On the Concrete Security of Goldreich's Pseudorandom Generator. Asiacrypt 2018.
-- Goldreich. Candidate One-Way Functions Based on Expander Graphs. 2000.
+- Yang, Guo, Johansson, Lentmaier. Revisiting the Concrete Security of Goldreich's Pseudorandom Generator. IEEE Transactions on Information Theory 68(2), 2022 (online November 2021). arXiv 2103.02668. (The `2^140` and `2^78` figures of section 12.2 are in its Table I.)
+- Couteau, Dupin, Méaux, Rossi, Rotella. On the Concrete Security of Goldreich's Pseudorandom Generator. Asiacrypt 2018, LNCS 11273.
+- Goldreich. Candidate One-Way Functions Based on Expander Graphs. ECCC TR00-090, 2000.
+- Cook, Etesami, Miller, Trevisan. Goldreich's One-Way Function Candidate and Myopic Backtracking Algorithms. TCC 2009. (MiniSat timings for this predicate at `m = n`, in its Appendix A.)
 - Giacomelli, Madsen, Orlandi. ZKBoo: Faster Zero-Knowledge for Boolean Circuits. USENIX Security 2016.
-- Chase et al. Post-Quantum Zero-Knowledge and Signatures from Symmetric-Key Primitives. CCS 2017. (ZKB++ and Picnic.)
-- The Picnic signature scheme specification, for the L5-FS parameter set.
+- Chase, Derler, Goldfeder, Orlandi, Ramacher, Rechberger, Slamanig, Zaverucha. Post-Quantum Zero-Knowledge and Signatures from Symmetric-Key Primitives. CCS 2017. (ZKB++ and Picnic.)
+- The Picnic Signature Algorithm Specification, version 3.0 (contact: Greg Zaverucha), April 2020. (Table 2 gives `T = 438` for picnic-L5-FS.)
 - Don, Fehr, Majenz, Schaffner. Security of the Fiat-Shamir Transformation in the Quantum Random-Oracle Model. Crypto 2019.
 - Dinur, Nadler. Multi-Target Attacks on the Picnic Signature Scheme and Related Protocols. Eurocrypt 2019.
-- Boyar, Peralta. A New Combinational Logic Minimization Technique with Applications to Cryptology. 2010. (AES S-box with 32 AND gates.)
+- Boyar, Peralta. A New Combinational Logic Minimization Technique with Applications to Cryptology. SEA 2010, LNCS 6049. (AES S-box with 32 AND and 83 XOR/XNOR gates.)
+- Anthropic. Discovering cryptographic weaknesses with Claude. July 2026. (An AI-found attack on the HAWK candidate; section 12.4 item 8.)
+- Office of the National Cyber Director, NSA and CISA. Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities. December 2, 2026. (Section 12.4 item 8.)
 - NIST FIPS 197 (AES) and FIPS 202 (SHA-3 and SHAKE).
 
 ## Appendix A. Changes from the PDF draft
