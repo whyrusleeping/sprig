@@ -23,7 +23,7 @@ pub struct Params {
     m: usize,
     t: usize,
     aes: Option<Arc<AesCircuit>>,
-    /// `aes` in this set's global wire numbering.
+    /// `aes` with its wires assigned to this set's slots.
     aes_part: Option<Arc<AesPart>>,
 }
 
@@ -83,7 +83,12 @@ impl Params {
         assert!(n.is_power_of_two() && (8..=65_536).contains(&n));
         assert!(m > 0 && m % 8 == 0);
         assert!((1..=65_535).contains(&t));
-        let aes_part = aes.as_ref().map(|c| Arc::new(AesPart::new(c, n, m)));
+        // A limit of this implementation, not of the specification, which
+        // every set above meets: `mpc` handles tapes in 64-bit words and
+        // wants `r_i`, which follows the `W` bits of `in_i`, to start on
+        // one.
+        assert!(n >= 64);
+        let aes_part = aes.as_ref().map(|c| Arc::new(AesPart::new(c, n)));
         Params {
             name,
             param_id,
@@ -93,6 +98,12 @@ impl Params {
             aes,
             aes_part,
         }
+    }
+
+    /// This set with `t` repetitions, so that tests can run a few chunks.
+    #[cfg(test)]
+    pub(crate) fn with_repetitions(&self, t: usize) -> Self {
+        Params { t, ..self.clone() }
     }
 
     /// `"toy"`, `"G-256"` or `"GA-256"`.

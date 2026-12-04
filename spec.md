@@ -449,9 +449,9 @@ If `G` is broken at these parameters, GA-256 keys remain as strong as AES-256, a
 
 The reference implementation favors being readable and checkable over being fast.
 
-**Language and layout.** Rust is suggested, as one library crate with no `unsafe` code. Suggested modules: `xof` (the `H` function), `bits`, `graph`, `circuit`, `aes_circuit`, `mpc` (section 7), `sign`, `verify`, `encoding`, `params`.
+**Language and layout.** Rust is suggested, as one library crate. `unsafe` code is allowed in one module only, for CPU-specific vector instructions chosen at run time; every such path computes the same function as the crate's portable code and is tested against it. Suggested modules: `xof` (the `H` function), `bits`, `graph`, `circuit`, `aes_circuit`, `mpc` (section 7), `sign`, `verify`, `encoding`, `params`.
 
-**Dependencies.** Keep them to a SHAKE256 implementation, a zeroizing wrapper for secrets, the operating system random source, and SHA-256 if the AES circuit is checked at load time (section 6.2). AES is needed only in tests, as an independent check on the AES circuit.
+**Dependencies.** Keep them to a zeroizing wrapper for secrets, the operating system random source, and SHA-256 if the AES circuit is checked at load time (section 6.2). SHAKE256 is either a dependency or part of the crate. The reference implementation has its own, so that it can run several computations side by side, and checks it against the FIPS 202 examples and an independent implementation. AES is needed only in tests, as an independent check on the AES circuit.
 
 **API.**
 
@@ -470,7 +470,7 @@ verify(params, pk, msg, ctx, sig) -> bool
 - Squeeze the graph and challenge streams incrementally, for as long as needed. How many bytes they consume has no fixed bound, because rejected values are skipped (sections 5.1 and 7.6), so do not precompute a fixed-length prefix. Reading incrementally keeps memory within the bound above even though stream length is unbounded.
 - Signing with fresh `rnd` is the default. Deterministic signing is for tests only.
 
-**Performance.** No target. Besides one pass over `msg`, signing GA-256 evaluates about 26 million AND-gate shares and hashes under 10 MB. That should take well under a second in an optimized build of straightforward code.
+**Performance.** No target. Besides one pass over `msg`, signing GA-256 evaluates about 26 million AND-gate shares and hashes under 10 MB. That should take well under a second in an optimized build of straightforward code. Almost all of that time is SHAKE256, and most of the SHAKE256 is thousands of independent computations of equal length (tapes and commitments), so an implementation that wants speed runs those side by side.
 
 ## 14. Test plan
 

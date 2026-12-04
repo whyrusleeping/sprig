@@ -1,12 +1,13 @@
 //! Verification (spec section 10).
 
+use crate::arch::Level;
 use crate::bits::pack;
 use crate::circuit::Circuit;
 use crate::encoding::parse_signature;
-use crate::mpc::{absorb_d, challenge, verifier_eval, verifier_finish, verifier_tapes};
+use crate::mpc::{challenge, Context, Verifier};
 use crate::params::Params;
-use crate::pipeline;
 use crate::sign::{mu, MAX_CONTEXT_LEN};
+use crate::threads::join_all;
 use crate::xof::{Tag, H};
 
 /// Returns true if `sig` is a valid signature on `msg` under context `ctx`
@@ -27,22 +28,30 @@ pub fn verify(params: &Params, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) ->
         return false;
     }
     let (circuit, y) = Circuit::for_public_key(params, pk);
-    let y = pack(&y);
+    let y_packed = pack(&y);
     let mu = mu(params, pk, msg, ctx);
 
+    let verifier = &Verifier {
+        cx: Context {
+            params,
+            circuit: &circuit,
+            salt: parsed.salt,
+            level: Level::detect(),
+        },
+        openings,
+        y: &y_packed,
+    };
+    let mut words = vec![0u64; verifier.buffer_words()];
+    let mut shares = vec![0u8; verifier.share_bytes()];
     let mut ch = H::new(params.param_id(), Tag::Challenge);
     ch.update(parsed.salt);
     ch.update(&mu);
-    let salt = parsed.salt;
-    let absorbed: Result<(), ()> = pipeline::run(
-        params.repetitions(),
-        |j| verifier_tapes(params, salt, j, &openings[j]),
-        |j0, tapes| verifier_eval(params, &circuit, &openings[j0..j0 + tapes.len()], &tapes),
-        |j, views| verifier_finish(params, &y, salt, j, &openings[j], views),
-        |r| {
-            absorb_d(&mut ch, &r.out, &r.com);
-            Ok(())
-        },
-    );
-    absorbed.is_ok() && challenge(ch, params.repetitions()) == parsed.trits
+    for slots in verifier.buffers(&mut words, &mut shares) {
+        let threads = verifier.cx.worth_a_thread(slots[0].span);
+        let mut slots = join_all(threads, slots.map(|slot| move || verifier.tapes(slot)));
+        verifier.eval(&mut slots);
+        let slots = join_all(threads, slots.map(|slot| move || verifier.finish(slot)));
+        verifier.absorb(&slots, &mut ch);
+    }
+    challenge(ch, params.repetitions()) == parsed.trits
 }

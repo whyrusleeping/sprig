@@ -2,13 +2,14 @@
 
 use zeroize::Zeroizing;
 
+use crate::arch::Level;
 use crate::bits::{pack, unpack};
 use crate::circuit::Circuit;
 use crate::encoding::pack_trits;
 use crate::keygen::derive;
-use crate::mpc::{absorb_d, challenge, signer_commit, signer_eval, signer_tapes, Seed};
+use crate::mpc::{broadcast, challenge, Context, Signer};
 use crate::params::{Params, DIGEST_BYTES, SEED_BYTES};
-use crate::pipeline;
+use crate::threads::join_all;
 use crate::xof::{h, Tag, H};
 use crate::Error;
 
@@ -58,9 +59,10 @@ pub fn sign(
     if ctx.len() > MAX_CONTEXT_LEN {
         return Err(Error::ContextTooLong);
     }
-    let derived = derive(params, &sk_seed);
+    let mut derived = derive(params, &sk_seed);
     let w = derived.witness();
-    let circuit = Circuit::from_graph(params, &derived.pk[..SEED_BYTES], &derived.graph);
+    let graph = std::mem::take(&mut derived.graph);
+    let circuit = Circuit::from_graph(params, &derived.pk[..SEED_BYTES], graph);
     let y = unpack(&derived.pk[SEED_BYTES..], params.output_bits());
     let mu = mu(params, &derived.pk, msg, ctx);
     prove(params, &sk_seed, &circuit, &y, &w, &mu, rnd, true)
@@ -105,43 +107,45 @@ pub(crate) fn prove(
     ));
     let salt = &buf[..SEED_BYTES];
 
+    let w_words: Zeroizing<Vec<u64>> = Zeroizing::new(w.iter().map(|&b| broadcast(b)).collect());
     let y_packed = pack(y);
-    let w_packed = Zeroizing::new(pack(w));
-    let seeds = |j: usize| -> [Zeroizing<Seed>; 3] {
-        std::array::from_fn(|i| {
-            let offset = SEED_BYTES + 96 * j + SEED_BYTES * i;
-            let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
-            seed.copy_from_slice(&buf[offset..offset + SEED_BYTES]);
-            seed
-        })
+    let signer = &Signer {
+        cx: Context {
+            params,
+            circuit,
+            salt,
+            level: Level::detect(),
+        },
+        seeds: &buf[SEED_BYTES..],
+        w: &w_words,
+        y: &y_packed,
     };
+    // The working buffer holds tapes and views.
+    let mut words = Zeroizing::new(vec![0u64; signer.buffer_words()]);
+    let mut shares = vec![0u8; signer.share_bytes()];
     let mut ch = H::new(params.param_id(), Tag::Challenge);
     ch.update(salt);
     ch.update(mu);
-    let mut reps = Vec::with_capacity(t);
-    pipeline::run(
-        t,
-        |j| signer_tapes(params, salt, j, &seeds(j)),
-        |_, tapes| signer_eval(params, circuit, &w_packed, &tapes),
-        |j, views| signer_commit(params, salt, j, seeds(j), views),
-        |rep| {
-            if self_check && rep.output() != y_packed {
-                return Err(Error::SelfCheckFailed);
-            }
-            absorb_d(&mut ch, &rep.out, &rep.com);
-            reps.push(rep);
-            Ok(())
-        },
-    )?;
+    let mut batches = Vec::new();
+    for parties in signer.buffers(&mut words, &mut shares) {
+        let threads = signer.cx.worth_a_thread(parties[0].span);
+        let mut parties = join_all(threads, parties.map(|party| move || signer.tapes(party)));
+        signer.eval(&mut parties);
+        let parties = join_all(threads, parties.map(|party| move || signer.commit(party)));
+        if !signer.absorb(&parties, &mut ch) && self_check {
+            return Err(Error::SelfCheckFailed);
+        }
+        batches.push(parties);
+    }
     let trits = challenge(ch, t);
 
     let len: usize = trits.iter().map(|&e| params.response_len(e)).sum();
     let mut sig = Vec::with_capacity(SEED_BYTES + params.chal_len() + len);
     sig.extend_from_slice(salt);
     sig.extend(pack_trits(&trits));
-    for (rep, &e) in reps.iter_mut().zip(&trits) {
-        rep.write_response(usize::from(e), &mut sig);
-        rep.release_opened(usize::from(e));
+    for batch in &batches {
+        let span = batch[0].span;
+        signer.write_responses(batch, &trits[span.first..][..span.len], &mut sig);
     }
     Ok(sig)
 }

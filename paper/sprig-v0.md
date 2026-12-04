@@ -104,7 +104,7 @@ ZKB++ was chosen because it is simple and well studied, and because its cost dep
 
 ## 4. Implementation and interoperability
 
-The Rust reference implementation (`rust/`) is one library crate with no `unsafe` code. It keeps secret-dependent branches and memory indexes out of circuit evaluation, wipes secrets after use, and bounds the verifier's memory by the parameter set. Its tests cover every item of spec section 14, which includes:
+The Rust reference implementation (`rust/`) is one library crate. Its only `unsafe` code is one module of CPU-specific vector instructions, chosen at run time and tested against the portable code. It keeps secret-dependent branches and memory indexes out of circuit evaluation, wipes secrets after use, and bounds the verifier's memory by the parameter set. Its tests cover every item of spec section 14, which includes:
 
 - an exhaustive single-bit-flip test on toy signatures;
 - the AES circuit against a library AES-256 and the FIPS 197 example;
@@ -236,7 +236,7 @@ These are spec section 12.4, updated with the red team's results.
 - **The only part with a long track record is AES-256.** If you want AES-256 security, a signature on AES-256 alone, or a standardized scheme such as SLH-DSA, gives you that without an unreviewed function in front.
 - **There is no security proof.** Unforgeability is argued from the components, not proved for this composition, and the quantum random-oracle reduction is not tight.
 - **The signatures are huge.** GA-256 signatures average about 1.3 MB, and G-256 about 430 kB. Standardized post-quantum signatures are kilobytes or less. Size was not a design goal, and nothing here is optimized.
-- **The implementations are not hardened.** Side channels and fault attacks were not assessed. The Rust code still leaves some secret material unwiped: the hash library's partial-block buffers, and possibly stack copies of moved secrets. The Python code makes no constant-time or wiping attempt at all.
+- **The implementations are not hardened.** Side channels and fault attacks were not assessed. The Rust code may still leave some secret material unwiped: stack copies of moved secrets, and values left in vector registers. The Python code makes no constant-time or wiping attempt at all.
 - **The formats are not stable.** Version 0 formats will change without notice.
 - **It is a research toy.** Its purpose is to make a new assumption concrete enough to attack. Use it for that, and report what you find.
 

@@ -8,8 +8,8 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-default = ["parallel"]
-# Forwarded to `sprig`; `bench --no-default-features` times one thread.
+default = []
+# Forwarded to `sprig`; `bench --features parallel` times it.
 parallel = ["sprig/parallel"]
 
 [dependencies]

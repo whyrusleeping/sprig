@@ -8,16 +8,18 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-default = ["parallel"]
-# Spread signing and verification over threads (std only, no extra
-# dependencies). Without it, both run on the calling thread.
+default = []
+# Run the parties' stages of signing and verification on a thread each
+# (std only, no extra dependencies). This helps when those threads share
+# a cache, and can cost more than it saves when they do not, which is why
+# it is not a default. Signatures are the same either way.
 parallel = []
 
 [dependencies]
 getrandom = "0.2"
 sha2 = "0.10"
-sha3 = { version = "0.10", features = ["zeroize"] }
 zeroize = "1"
 
 [dev-dependencies]
 aes = "0.8"
+sha3 = "0.10"

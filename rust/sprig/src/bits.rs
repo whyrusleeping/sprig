@@ -2,6 +2,10 @@
 //!
 //! Inside the crate a bit string is a slice with one bit per byte (each 0
 //! or 1). `pack` turns it into the least-significant-bit-first byte form.
+//! The repetitions of a signature are handled up to [`LANES`] at a time
+//! as blocks of [`Wide`]s; see [`transpose_blocks`].
+
+use crate::arch::{Kernel, Level, Simd};
 
 /// `ceil(bits / 8)`.
 pub fn byte_len(bits: usize) -> usize {
@@ -39,87 +43,239 @@ pub fn padding_is_zero(bytes: &[u8], len: usize) -> bool {
     }
 }
 
-/// Transposes a 64×64 bit matrix in place: afterwards bit `c` of `a[r]`
-/// is what bit `r` of `a[c]` was. Swaps the off-diagonal blocks of each
-/// size from 32 down to 1 (Hacker's Delight, section 7-3).
-pub fn transpose64(a: &mut [u64; 64]) {
-    swap_blocks::<32>(a, 0x0000_0000_ffff_ffff);
-    swap_blocks::<16>(a, 0x0000_ffff_0000_ffff);
-    swap_blocks::<8>(a, 0x00ff_00ff_00ff_00ff);
-    swap_blocks::<4>(a, 0x0f0f_0f0f_0f0f_0f0f);
-    swap_blocks::<2>(a, 0x3333_3333_3333_3333);
-    swap_blocks::<1>(a, 0x5555_5555_5555_5555);
+pub(crate) use crate::arch::Wide;
+
+/// A `Wide` of zeros.
+pub const ZERO: Wide = [0; 8];
+
+/// Bitwise operations on every word of a [`Wide`], for code outside the
+/// kernels (which use [`Simd`]).
+pub trait WideOps {
+    fn xor(self, other: Self) -> Self;
+    fn and(self, other: Self) -> Self;
+    fn or(self, other: Self) -> Self;
+    fn not(self) -> Self;
 }
 
-/// One stage of [`transpose64`]: in every `2J × 2J` block on the
-/// diagonal, swaps the top-right and bottom-left `J × J` blocks. `m`
-/// selects the low `J` bits of every `2J`.
+impl WideOps for Wide {
+    fn xor(self, other: Wide) -> Wide {
+        std::array::from_fn(|k| self[k] ^ other[k])
+    }
+
+    fn and(self, other: Wide) -> Wide {
+        std::array::from_fn(|k| self[k] & other[k])
+    }
+
+    fn or(self, other: Wide) -> Wide {
+        std::array::from_fn(|k| self[k] | other[k])
+    }
+
+    fn not(self) -> Wide {
+        self.map(|word| !word)
+    }
+}
+
+/// Words to allocate so that [`aligned`] finds `len` `Wide`s in them.
+pub fn aligned_len(len: usize) -> usize {
+    8 * len + 7
+}
+
+/// `len` `Wide`s inside `words` that start on a 64-byte boundary, so
+/// that each lies within one cache line. (`Wide` is a plain array so
+/// that a zeroed `Vec<u64>` can hold them: the allocator can hand out
+/// zeroed words without writing them, which it cannot do for a type with
+/// an alignment of its own.)
+pub fn aligned(words: &mut [u64], len: usize) -> &mut [Wide] {
+    let skip = (words.as_ptr() as usize).wrapping_neg() % 64 / 8;
+    words[skip..skip + 8 * len].as_chunks_mut().0
+}
+
+/// Bit strings handled together: 64 groups of the eight in a [`Wide`].
+/// String `r`, called lane `r`, is word `r % 8` of group `r / 8`.
+pub const LANES: usize = 512;
+
+/// `Wide`s that hold [`LANES`] bit strings of `bits` bits each, in either
+/// form described at [`transpose_blocks`]: `bits` rounded up to whole
+/// blocks.
+pub fn block_words(bits: usize) -> usize {
+    64 * bits.div_ceil(64)
+}
+
+/// One stage of a transpose of 64×64 bit matrices, one in each word:
+/// `x` and `y` are rows `r` and `r + j` with `r & j == 0`, and the stage
+/// swaps the off-diagonal `j × j` blocks of every `2j × 2j` block on the
+/// diagonal. `mask` selects the low `j` bits of every `2j`.
 #[inline(always)]
-fn swap_blocks<const J: usize>(a: &mut [u64; 64], m: u64) {
-    for pair in a.chunks_exact_mut(2 * J) {
-        let (lo, hi) = pair.split_at_mut(J);
-        for (x, y) in lo.iter_mut().zip(hi.iter_mut()) {
-            let t = ((*x >> J) ^ *y) & m;
-            *x ^= t << J;
-            *y ^= t;
+fn swap_blocks<S: Simd>(s: S, x: S::V, y: S::V, j: u32, mask: u64) -> (S::V, S::V) {
+    let t = s.and(s.xor(s.shr(x, j), y), s.splat(mask));
+    (s.xor(x, s.shl(t, j)), s.xor(y, t))
+}
+
+/// The masks of [`swap_blocks`] for `j` = 1, 2, 4, 8, 16 and 32.
+const MASKS: [u64; 6] = [
+    0x5555_5555_5555_5555,
+    0x3333_3333_3333_3333,
+    0x0f0f_0f0f_0f0f_0f0f,
+    0x00ff_00ff_00ff_00ff,
+    0x0000_ffff_0000_ffff,
+    0x0000_0000_ffff_ffff,
+];
+
+/// Three stages of a transpose on rows `first`, `first + step`, ...,
+/// `first + 7 * step`, held in registers meanwhile: the stages for
+/// `j` = `step`, `2 * step` and `4 * step`.
+#[inline(always)]
+fn swap_three<S: Simd>(s: S, a: &mut [Wide; 64], first: usize, step: usize) {
+    let mut v = [s.splat(0); 8];
+    for i in 0..8 {
+        v[i] = s.load(&a[first + step * i]);
+    }
+    for stage in 0..3 {
+        let dist = 1 << stage;
+        let j = (step * dist) as u32;
+        for i in 0..8 {
+            if i & dist == 0 {
+                (v[i], v[i + dist]) =
+                    swap_blocks(s, v[i], v[i + dist], j, MASKS[j.ilog2() as usize]);
+            }
+        }
+    }
+    for i in 0..8 {
+        s.store(&mut a[first + step * i], v[i]);
+    }
+}
+
+/// Transposes eight 64×64 bit matrices in place, one in each word of the
+/// 64 `Wide`s: afterwards bit `c` of `a[r]` is what bit `r` of `a[c]`
+/// was. Swaps the off-diagonal blocks of each size from 1 up to 32
+/// (Hacker's Delight, section 7-3; the six swaps commute).
+#[inline(always)]
+fn transpose64<S: Simd>(s: S, a: &mut [Wide; 64]) {
+    if S::VECTORS {
+        // Sizes 1, 2 and 4 pair rows within a run of eight, and sizes
+        // 8, 16 and 32 pair rows eight apart.
+        for first in (0..64).step_by(8) {
+            swap_three(s, a, first, 1);
+        }
+        for first in 0..8 {
+            swap_three(s, a, first, 8);
+        }
+    } else {
+        swap_in_place::<S, 1>(s, a);
+        swap_in_place::<S, 2>(s, a);
+        swap_in_place::<S, 4>(s, a);
+        swap_in_place::<S, 8>(s, a);
+        swap_in_place::<S, 16>(s, a);
+        swap_in_place::<S, 32>(s, a);
+    }
+}
+
+/// The stage of a transpose for `j = J`, a pair of rows at a time.
+#[inline(always)]
+fn swap_in_place<S: Simd, const J: usize>(s: S, a: &mut [Wide; 64]) {
+    for i in 0..64 {
+        if i & J == 0 {
+            let mask = MASKS[J.ilog2() as usize];
+            let (x, y) = swap_blocks(s, s.load(&a[i]), s.load(&a[i + J]), J as u32, mask);
+            s.store(&mut a[i], x);
+            s.store(&mut a[i + J], y);
         }
     }
 }
 
-/// Bytes `start .. start + 8` of `row` as a little-endian word, zero past
-/// the end of `row`.
+struct TransposeBlocks<'a>(&'a mut [Wide]);
+
+impl Kernel for TransposeBlocks<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn run<S: Simd>(self, s: S) {
+        let (blocks, rest) = self.0.as_chunks_mut::<64>();
+        assert!(rest.is_empty(), "whole blocks only");
+        for block in blocks {
+            transpose64(s, block);
+        }
+    }
+}
+
+/// Converts [`LANES`] bit strings between their two layouts, in place.
+/// `words` is a whole number of blocks of 64 `Wide`s, and block `q`
+/// covers bits `64q .. 64q + 64` of every string:
+///
+/// - as *rows*, `words[64q + g]` holds those 64 bits of the eight
+///   strings of group `g`, least significant first (so string `r` is the
+///   little-endian bytes of word `r % 8` of `words[r / 8]`,
+///   `words[64 + r / 8]`, `words[128 + r / 8]`, ...);
+/// - *sliced*, `words[64q + b]` holds bit `64q + b` of every string:
+///   string `r`'s is bit `r / 8` of word `r % 8`.
+///
+/// The two are transposes of each other, block by block and word by
+/// word, so the same call converts in both directions.
+pub fn transpose_blocks(level: Level, words: &mut [Wide]) {
+    level.run(TransposeBlocks(words));
+}
+
+/// Bytes `start .. start + 8` of `bytes` as a little-endian word, zero
+/// past the end of `bytes`.
 #[inline(always)]
-fn load_le(row: &[u8], start: usize) -> u64 {
-    match row.get(start..start + 8) {
+fn load_le(bytes: &[u8], start: usize) -> u64 {
+    match bytes.get(start..start + 8) {
         Some(b) => u64::from_le_bytes(b.try_into().unwrap()),
         None => {
             let mut le = [0u8; 8];
-            let tail = &row[start.min(row.len())..];
+            let tail = &bytes[start.min(bytes.len())..];
             le[..tail.len()].copy_from_slice(tail);
             u64::from_le_bytes(le)
         }
     }
 }
 
-/// Bit-slices up to 64 packed bit strings: bit `r` of `out[i]` is bit `i`
-/// of `rows[r]`, for `i < out.len()`. Each row has at least
-/// `byte_len(out.len())` bytes; later bits are ignored. Lanes without a
-/// row are zero.
-pub fn rows_to_lanes(rows: &[&[u8]], out: &mut [u64]) {
-    assert!(rows.len() <= 64);
-    let bytes = byte_len(out.len());
-    let rows: Vec<&[u8]> = rows.iter().map(|r| &r[..bytes]).collect();
-    let mut block = zeroize::Zeroizing::new([0u64; 64]);
-    for (c, words) in out.chunks_mut(64).enumerate() {
-        for (slot, row) in block.iter_mut().zip(&rows) {
-            *slot = load_le(row, 8 * c);
-        }
-        block[rows.len()..].fill(0);
-        transpose64(&mut block);
-        words.copy_from_slice(&block[..words.len()]);
+/// Writes the low `out.len()` bytes (at most 8) of `word` to `out`,
+/// least significant first.
+#[inline(always)]
+pub fn put_le(out: &mut [u8], word: u64) {
+    match <&mut [u8; 8]>::try_from(&mut *out) {
+        Ok(out) => *out = word.to_le_bytes(),
+        Err(_) => out.copy_from_slice(&word.to_le_bytes()[..out.len()]),
     }
 }
 
-/// The inverse of [`rows_to_lanes`]: writes bit `i` of row `r` from bit
-/// `r` of `words[i]` into each of `rows`, which are `byte_len(words.len())`
-/// bytes long. Padding bits come out zero.
-pub fn lanes_to_rows(words: &[u64], rows: &mut [&mut [u8]]) {
-    assert!(rows.len() <= 64);
-    let bytes = byte_len(words.len());
-    let mut block = zeroize::Zeroizing::new([0u64; 64]);
-    for (c, chunk) in words.chunks(64).enumerate() {
-        block[..chunk.len()].copy_from_slice(chunk);
-        block[chunk.len()..].fill(0);
-        transpose64(&mut block);
-        let start = 8 * c;
-        for (row, word) in rows.iter_mut().zip(block.iter()) {
-            let row = &mut row[..bytes];
-            match row.get_mut(start..start + 8) {
-                Some(dst) => dst.copy_from_slice(&word.to_le_bytes()),
-                None => row[start..].copy_from_slice(&word.to_le_bytes()[..bytes - start]),
-            }
+/// Stores a packed bit string as each of the first `lanes` lanes of
+/// `rows` (in row form), `bytes(r)` as lane `r`. Bits past the end of a
+/// string, and the remaining lanes, are set to zero.
+pub fn set_rows<'a>(rows: &mut [Wide], lanes: usize, bytes: impl Fn(usize) -> &'a [u8]) {
+    let strings: Vec<&[u8]> = (0..lanes).map(bytes).collect();
+    for (q, block) in rows.chunks_exact_mut(64).enumerate() {
+        block.fill(ZERO);
+        for (r, string) in strings.iter().enumerate() {
+            block[r / 8][r % 8] = load_le(string, 8 * q);
         }
     }
+}
+
+/// Copies the first `out[r].len()` bytes of lane `r` of `rows` (in row
+/// form) to `out[r]`, for every `r`. The lengths are equal.
+pub fn copy_rows(rows: &[Wide], out: &mut [&mut [u8]]) {
+    let len = out.first().map_or(0, |o| o.len());
+    assert!(out.iter().all(|o| o.len() == len));
+    for (q, block) in rows.chunks_exact(64).enumerate() {
+        let (at, n) = (8 * q, len.saturating_sub(8 * q).min(8));
+        if n == 0 {
+            break;
+        }
+        for (r, out) in out.iter_mut().enumerate() {
+            put_le(&mut out[at..at + n], block[r / 8][r % 8]);
+        }
+    }
+}
+
+/// A mask, for sliced words, of the lanes `r` for which `pick(r)` holds.
+pub fn lane_mask(pick: impl Fn(usize) -> bool) -> Wide {
+    let mut mask = ZERO;
+    for r in (0..LANES).filter(|&r| pick(r)) {
+        mask[r % 8] |= 1 << (r / 8);
+    }
+    mask
 }
 
 #[cfg(test)]
@@ -127,44 +283,61 @@ mod tests {
     use super::*;
     use crate::test_util::bytes;
 
+    /// Lane `r` of `sliced`, bit `i`.
+    fn sliced_bit(sliced: &[Wide], i: usize, r: usize) -> u8 {
+        ((sliced[i][r % 8] >> (r / 8)) & 1) as u8
+    }
+
     #[test]
-    fn transpose64_matches_definition() {
-        let src: [u64; 64] = std::array::from_fn(|i| {
-            u64::from_le_bytes(bytes(&[b't', i as u8], 8).try_into().unwrap())
-        });
-        let mut a = src;
-        transpose64(&mut a);
-        for (r, row) in a.iter().enumerate() {
-            for (c, col) in src.iter().enumerate() {
-                assert_eq!((row >> c) & 1, (col >> r) & 1);
+    fn rows_and_slices_convert_at_every_level() {
+        // 200 bits per lane: three full blocks and a partial one. Every
+        // third lane is left empty.
+        let len = 200;
+        let strings: Vec<Vec<u8>> = (0..LANES)
+            .map(|r| match r % 3 {
+                0 => vec![0; byte_len(len)],
+                _ => pack(&unpack(
+                    &bytes(&(r as u16).to_le_bytes(), byte_len(len)),
+                    len,
+                )),
+            })
+            .collect();
+        // Fewer strings than lanes: the rest must come out empty.
+        let given = LANES - 5;
+        let mut store = vec![!0u64; aligned_len(block_words(len))];
+        let rows = aligned(&mut store, block_words(len));
+        assert_eq!((rows.len(), rows.as_ptr() as usize % 64), (256, 0));
+        set_rows(rows, given, |r| &strings[r]);
+        for level in Level::all() {
+            let mut sliced = rows.to_vec();
+            transpose_blocks(level, &mut sliced);
+            for i in 0..sliced.len() {
+                for (r, s) in strings.iter().enumerate() {
+                    let want = if i < len && r < given { bit(s, i) } else { 0 };
+                    assert_eq!(sliced_bit(&sliced, i, r), want, "bit {i}, lane {r}");
+                }
+            }
+            transpose_blocks(level, &mut sliced);
+            assert_eq!(sliced, rows);
+        }
+        for len in [byte_len(len), 3, 16] {
+            let mut out = vec![vec![0xee; len]; given];
+            let mut outs: Vec<&mut [u8]> = out.iter_mut().map(|o| &mut o[..]).collect();
+            copy_rows(rows, &mut outs);
+            for (out, s) in out.iter().zip(&strings) {
+                assert_eq!(out[..], s[..len]);
             }
         }
     }
 
     #[test]
-    fn lanes_round_trip_on_partial_blocks() {
-        for (lanes, len) in [(1usize, 8usize), (5, 13), (64, 64), (37, 4351), (64, 200)] {
-            let rows: Vec<Vec<u8>> = (0..lanes)
-                .map(|r| pack(&unpack(&bytes(&[b'r', r as u8], byte_len(len)), len)))
-                .collect();
-            let refs: Vec<&[u8]> = rows.iter().map(|r| &r[..]).collect();
-            let mut words = vec![0u64; len];
-            rows_to_lanes(&refs, &mut words);
-            for (i, w) in words.iter().enumerate() {
-                for r in 0..64 {
-                    let want = rows.get(r).map_or(0, |row| bit(row, i));
-                    assert_eq!(
-                        ((w >> r) & 1) as u8,
-                        want,
-                        "lanes {lanes}, bit {i}, row {r}"
-                    );
-                }
-            }
-            let mut back = vec![vec![0xffu8; byte_len(len)]; lanes];
-            let mut back_refs: Vec<&mut [u8]> = back.iter_mut().map(|r| &mut r[..]).collect();
-            lanes_to_rows(&words, &mut back_refs);
-            assert_eq!(back, rows);
+    fn lane_masks_pick_lanes() {
+        let mask = lane_mask(|r| r % 5 == 2);
+        for r in 0..LANES {
+            assert_eq!(sliced_bit(&[mask], 0, r), u8::from(r % 5 == 2));
         }
+        assert_eq!(lane_mask(|_| true), [!0; 8]);
+        assert_eq!(lane_mask(|r| r < 16), [0b11; 8]);
     }
 
     #[test]

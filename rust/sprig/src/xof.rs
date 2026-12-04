@@ -1,9 +1,9 @@
 //! `H`, the domain-separated SHAKE256 of spec section 3.
 
-use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::{Shake256, Shake256Reader};
+use crate::arch::Level;
+use crate::keccak::{Shake, RATE};
 
-const DOMAIN: &[u8; 8] = b"SPRIG-v0";
+pub(crate) const DOMAIN: &[u8; 8] = b"SPRIG-v0";
 
 /// Domain-separation tags (spec section 3).
 #[derive(Clone, Copy, Debug)]
@@ -21,45 +21,44 @@ pub(crate) enum Tag {
 
 /// An `H(tag, data, ·)` call being absorbed. `data` may be fed in pieces.
 pub(crate) struct H {
-    inner: Shake256,
+    inner: Shake,
 }
 
 impl H {
     pub fn new(param_id: u8, tag: Tag) -> Self {
-        let mut inner = Shake256::default();
-        inner.update(DOMAIN);
-        inner.update(&[param_id, tag as u8]);
+        let mut inner = Shake::new(Level::detect());
+        inner.absorb(DOMAIN);
+        inner.absorb(&[param_id, tag as u8]);
         H { inner }
     }
 
     pub fn update(&mut self, data: &[u8]) {
-        self.inner.update(data);
+        self.inner.absorb(data);
     }
 
     /// The first `len` bytes of output.
-    pub fn finish(self, len: usize) -> Vec<u8> {
+    pub fn finish(mut self, len: usize) -> Vec<u8> {
         let mut out = vec![0u8; len];
-        self.inner.finalize_xof().read(&mut out);
+        self.inner.finish();
+        self.inner.squeeze(&mut out);
         out
     }
 
     /// The output as a stream, squeezed incrementally from the first byte.
-    pub fn stream(self) -> Stream {
+    pub fn stream(mut self) -> Stream {
+        self.inner.finish();
         Stream {
-            reader: self.inner.finalize_xof(),
+            inner: self.inner,
             buf: [0; RATE],
             pos: RATE,
         }
     }
 }
 
-/// SHAKE256's rate in bytes: one permutation's worth of output.
-const RATE: usize = 136;
-
 /// An output stream, squeezed one rate-sized block at a time as it is
 /// read (so still incrementally), which makes short reads cheap.
 pub(crate) struct Stream {
-    reader: Shake256Reader,
+    inner: Shake,
     buf: [u8; RATE],
     /// Bytes of `buf` already read.
     pos: usize,
@@ -70,7 +69,7 @@ impl Stream {
         let mut out = out;
         while !out.is_empty() {
             if self.pos == RATE {
-                self.reader.read(&mut self.buf);
+                self.inner.squeeze(&mut self.buf);
                 self.pos = 0;
             }
             let n = out.len().min(RATE - self.pos);
@@ -109,31 +108,15 @@ pub(crate) fn h(param_id: u8, tag: Tag, data: &[u8], len: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::hex;
+    use sha3::digest::{ExtendableOutput, Update, XofReader};
 
+    /// SHAKE256 from the `sha3` crate, as an independent implementation.
     fn shake256(data: &[u8], len: usize) -> Vec<u8> {
-        let mut s = Shake256::default();
+        let mut s = sha3::Shake256::default();
         s.update(data);
         let mut out = vec![0u8; len];
         s.finalize_xof().read(&mut out);
         out
-    }
-
-    #[test]
-    fn shake256_fips202_vectors() {
-        assert_eq!(
-            hex(&shake256(b"", 32)),
-            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"
-        );
-        assert_eq!(
-            hex(&shake256(b"abc", 32)),
-            "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"
-        );
-        // FIPS 202 example: 200 bytes of 0xa3 (1600 bits).
-        assert_eq!(
-            hex(&shake256(&[0xa3; 200], 32)),
-            "cd8a920ed141aa0407a22d59288652e9d9f1a7ee0c1e7c1ca699424da84a904d"
-        );
     }
 
     #[test]

@@ -4,10 +4,15 @@
 //!
 //! This is the reference implementation of `spec.md` at the repository
 //! root. It favours being readable and checkable, and is fast where that
-//! costs little clarity: the MPC evaluation is bit-sliced across 64
-//! repetitions at a time (`mpc`), and with the default `parallel` feature
-//! signing and verification spread over threads (`pipeline`). The public
-//! API is spec section 13:
+//! costs little clarity. Nearly all of the scheme's cost is SHAKE256, so
+//! the implementation is arranged around running eight SHAKE256
+//! computations side by side (`keccak`): repetitions are
+//! handled up to 512 at a time, with the same eight-word vectors carrying
+//! the tapes, the circuit evaluation and the views (`mpc`). The vector
+//! code for x86-64 is chosen when the program runs and lives in `arch`,
+//! the one module that may use `unsafe`; other CPUs run portable code.
+//! With the `parallel` feature, signing and verification use a thread
+//! per party. The public API is spec section 13:
 //!
 //! ```
 //! let params = sprig::Params::toy();
@@ -16,18 +21,21 @@
 //! assert!(sprig::verify(&params, &pk, b"msg", b"ctx", &sig));
 //! ```
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod aes_circuit;
+#[allow(unsafe_code)]
+mod arch;
 mod bits;
 mod circuit;
 mod encoding;
 mod graph;
+mod keccak;
 mod keygen;
 mod mpc;
 mod params;
-mod pipeline;
 mod sign;
+mod threads;
 mod verify;
 mod xof;
 
